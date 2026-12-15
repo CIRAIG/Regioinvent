@@ -1,7 +1,7 @@
 import copy
 import json
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from importlib.resources import as_file, files
 
 import wurst.searching as ws
@@ -26,6 +26,7 @@ def first_order_regionalization(regio):
     )
 
     # Build in-memory indices once to avoid repeated full scans over regio.ei_wurst.
+    provider_counts = Counter((ds["database"], ds["code"]) for ds in regio.ei_wurst)
     non_market_by_product = defaultdict(list)
     market_by_product = defaultdict(list)
     exact_process_lookup = {}
@@ -502,23 +503,24 @@ def first_order_regionalization(regio):
             )
             # we rename the activity because just having "market for..." is confusing
             regio_process["name"] = "technology mix for " + product
-            # update production exchange
-            [i for i in regio_process["exchanges"] if i["type"] == "production"][0]["code"] = (
-                regio_process["code"]
-            )
-            [i for i in regio_process["exchanges"] if i["type"] == "production"][0]["database"] = (
-                regio_process["database"]
-            )
-            [i for i in regio_process["exchanges"] if i["type"] == "production"][0]["location"] = (
-                regio_process["location"]
-            )
-            [i for i in regio_process["exchanges"] if i["type"] == "production"][0]["name"] = (
-                "technology mix for " + product
-            )
-            [i for i in regio_process["exchanges"] if i["type"] == "production"][0]["input"] = (
-                regio_process["database"],
-                regio_process["code"],
-            )
+            # Only the original market's own inputs (e.g. water losses) follow the copy.
+            source = (market_process["database"], market_process["code"])
+            for exc in regio_process["exchanges"]:
+                if exc["type"] == "technosphere" and exc["product"] == product:
+                    provider = (exc.get("database"), exc.get("code"))
+                    if provider_counts[provider] != 1 or exc.get("input", provider) != provider:
+                        raise ValueError(
+                            f"Technology mix for {product} in {prod_country}: "
+                            f"cannot identify a unique supplier for {provider}."
+                        )
+                    if provider != source:
+                        continue
+                elif exc["type"] != "production":
+                    continue
+
+                for field in ("name", "database", "code", "location"):
+                    exc[field] = regio_process[field]
+                exc["input"] = (regio_process["database"], regio_process["code"])
             return regio_process
 
         def get_template_input_flags_non_traded(product, activity, region):
