@@ -1,5 +1,8 @@
 import collections
 import copy
+import math
+
+from numpy import float32
 
 
 def second_order_regionalization(regio):
@@ -101,13 +104,6 @@ def second_order_regionalization(regio):
                     0,
                     len(other_processes_data[(exc["product"], process["location"])]),
                 ):
-                    # for technology mixes where there are losses, e.g., for tap water
-                    if process['reference product'] in exc['name'] and 'market' in exc['name'] and exc['type'] == 'technosphere':
-                        exc['code'] = techno_mixes[
-                            (exc['name'].replace('market for', 'technology mix for'), process['location'])]
-                        exc["database"] = regio.target_db_name
-                        exc["location"] = process["location"]
-                        exc["input"] = (exc["database"], exc["code"])
                     # find correct technology for production
                     if (
                         other_processes_data[(exc["product"], process["location"])][i]["name"]
@@ -161,6 +157,7 @@ def second_order_regionalization(regio):
                 ds["reference product"],
                 ds["location"],
             ) in used_techno_mixes:
+                _check_net_supply(ds)
                 reduced_regioinvent.append(ds)
         else:
             reduced_regioinvent.append(ds)
@@ -308,3 +305,16 @@ def second_order_regionalization(regio):
                     "location": location,
                 }
             ]
+
+
+def _check_net_supply(mix):
+    """Catch a mix that consumes its entire output at Brightway's storage precision."""
+    key = (mix["database"], mix["code"])
+    production = next(e["amount"] for e in mix["exchanges"] if e["type"] == "production")
+    own_use = [
+        e["amount"]
+        for e in mix["exchanges"]
+        if e["type"] == "technosphere" and e.get("input") == key
+    ]
+    if own_use and float32(math.fsum(own_use)) == float32(production):
+        raise ValueError(f"{mix['name']} in {mix['location']} has no net supply.")
